@@ -1,5 +1,11 @@
 package htsjdk.tribble.gff;
 
+import htsjdk.HtsjdkTest;
+import htsjdk.samtools.util.IOUtil;
+import htsjdk.tribble.AbstractFeatureReader;
+import htsjdk.tribble.TestUtils;
+import htsjdk.tribble.TribbleException;
+import htsjdk.tribble.readers.LineIterator;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -10,23 +16,15 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
-
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
-import htsjdk.HtsjdkTest;
-import htsjdk.samtools.util.IOUtil;
-import htsjdk.tribble.AbstractFeatureReader;
-import htsjdk.tribble.TestUtils;
-import htsjdk.tribble.TribbleException;
-import htsjdk.tribble.readers.LineIterator;
-
 public class GtfWriterTest extends HtsjdkTest {
-    private final static String DATA_DIR = TestUtils.DATA_DIR + "/gff/";
+    private static final String DATA_DIR = TestUtils.DATA_DIR + "/gff/";
     private final Path gencode47_gzipped = Paths.get(DATA_DIR + "gencode.v47.annotation.gtf.gz");
     private final Path gencode47_PCSK9 = Paths.get(DATA_DIR + "gencode.v47.PCSK9.gtf");
-    private final static Path[] tmpDir = new Path[] {IOUtil.getDefaultTmpDirPath()};
+    private static final Path[] tmpDir = new Path[] {IOUtil.getDefaultTmpDirPath()};
 
     @DataProvider(name = "roundTripDataProvider")
     public Object[][] roundTripDataProvider() {
@@ -42,8 +40,8 @@ public class GtfWriterTest extends HtsjdkTest {
         // write out to temp files (one gzipped, on not)
         try {
             int n;
-            final Path tempFile = IOUtil.newTempPath("gtfWriter",".gtf", tmpDir);
-            final Path tempFileGzip = IOUtil.newTempPath("gtfWriter",".gtf.gz", tmpDir);
+            final Path tempFile = IOUtil.newTempPath("gtfWriter", ".gtf", tmpDir);
+            final Path tempFileGzip = IOUtil.newTempPath("gtfWriter", ".gtf.gz", tmpDir);
 
             n = writeToFile(tempFile, comments1, features1);
             Assert.assertEquals(n, features1.size());
@@ -56,7 +54,6 @@ public class GtfWriterTest extends HtsjdkTest {
             final List<String> comments2 = new ArrayList<>();
             final LinkedHashSet<Gff3Feature> features2 = readFromFile(tempFile, comments2);
             Assert.assertEquals(features1.size(), features2.size());
-
 
             final List<String> comments3 = new ArrayList<>();
             final LinkedHashSet<Gff3Feature> features3 = readFromFile(path, comments3);
@@ -72,8 +69,7 @@ public class GtfWriterTest extends HtsjdkTest {
         }
     }
 
-    private int writeToFile(final Path path, final List<String> comments,
-            final Set<Gff3Feature> features) {
+    private int writeToFile(final Path path, final List<String> comments, final Set<Gff3Feature> features) {
         int n = 0;
         try (final AbstractGxxWriter writer = AbstractGxxWriter.openWithFileExtension(path)) {
             Assert.assertTrue(writer instanceof GtfWriter);
@@ -94,8 +90,8 @@ public class GtfWriterTest extends HtsjdkTest {
     private LinkedHashSet<Gff3Feature> readFromFile(final Path path, List<String> commentsStore) {
         final GtfCodec codec = new GtfCodec();
         final LinkedHashSet<Gff3Feature> features = new LinkedHashSet<>();
-        try (final AbstractFeatureReader<Gff3Feature, LineIterator> reader = AbstractFeatureReader
-                .getFeatureReader(path.toAbsolutePath().toString(), null, codec, false)) {
+        try (final AbstractFeatureReader<Gff3Feature, LineIterator> reader =
+                AbstractFeatureReader.getFeatureReader(path.toAbsolutePath().toString(), null, codec, false)) {
             for (final Gff3Feature feature : reader.iterator()) {
                 features.add(feature);
             }
@@ -110,10 +106,18 @@ public class GtfWriterTest extends HtsjdkTest {
 
     @DataProvider(name = "encodeStringDataProvider")
     public Object[][] encodeStringDataProvider() {
-        return new Object[][] {{"%", "%25"}, {";", "%3B"}, {"=", "%3D"}, {"&", "%26"}, {",", "%2C"},
-                {" ", " "}, {"qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM ",
-                        "qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM "} // these should
-                                                                                 // remain unchanged
+        return new Object[][] {
+            {"%", "%25"},
+            {";", "%3B"},
+            {"=", "%3D"},
+            {"&", "%26"},
+            {",", "%2C"},
+            {" ", " "},
+            {
+                "qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM ",
+                "qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM "
+            } // these should
+            // remain unchanged
         };
     }
 

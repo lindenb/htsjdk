@@ -3,11 +3,15 @@ package htsjdk.samtools.cram.compression.nametokenisation;
 import htsjdk.samtools.cram.CRAMException;
 import htsjdk.samtools.cram.compression.CompressionUtils;
 import htsjdk.samtools.cram.compression.range.RangeDecode;
-import htsjdk.samtools.cram.compression.rans.ransnx16.RANSNx16Decode;
-
+import htsjdk.samtools.cram.compression.rans.RANSNx16Decode;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
+/**
+ * Token streams for the CRAM 3.1 name tokeniser. Stores decompressed byte streams indexed
+ * by (position, tokenType). Accepts an optional shared {@link RANSNx16Decode} instance to
+ * avoid allocating a fresh 1MB+ decoder per stream.
+ */
 public class TokenStreams {
     public static final byte TOKEN_TYPE = 0x00;
     public static final byte TOKEN_STRING = 0x01;
@@ -20,7 +24,7 @@ public class TokenStreams {
     public static final byte TOKEN_DELTA = 0x08;
     public static final byte TOKEN_DELTA0 = 0x09;
     public static final byte TOKEN_MATCH = 0x0A;
-    public static final byte TOKEN_NOP = 0x0B; //unused
+    public static final byte TOKEN_NOP = 0x0B; // unused
     public static final byte TOKEN_END = 0x0C;
 
     public static final int TOTAL_TOKEN_TYPES = 13;
@@ -44,6 +48,20 @@ public class TokenStreams {
      * @param numNames - the number of read names in the slice for which this token stream is being created
      */
     public TokenStreams(final ByteBuffer inputByteBuffer, final int useArith, final int numNames) {
+        this(inputByteBuffer, useArith, numNames, null);
+    }
+
+    /**
+     * @param inputByteBuffer the input buffer of token streams
+     * @param useArith true to use range coding; false for rANS coding
+     * @param numNames the number of read names in the slice
+     * @param sharedRansDecoder optional shared rANS decoder instance (avoids per-stream allocation)
+     */
+    public TokenStreams(
+            final ByteBuffer inputByteBuffer,
+            final int useArith,
+            final int numNames,
+            final RANSNx16Decode sharedRansDecoder) {
         // pre-allocate enough room for 32 token positions; we'll reallocate if we exceed this; it is ok if
         // the actual number is less than the pre-allocated amount
         // note that this array is often very sparse (unused cells have null instead of an actual ByteBuffer)
@@ -61,7 +79,8 @@ public class TokenStreams {
             if (startNewPosition) {
                 tokenPosition++;
                 if (tokenPosition == numberOfPreallocatedPositions) {
-                    // if we encounter a new position that is past the number of positions for which we've pre-allocated,
+                    // if we encounter a new position that is past the number of positions for which we've
+                    // pre-allocated,
                     // expand our array and copy the old values into it; this has side effects
                     numberOfPreallocatedPositions = reallocateTokenStreams(numberOfPreallocatedPositions);
                 }
@@ -97,18 +116,34 @@ public class TokenStreams {
                     final RangeDecode rangeDecode = new RangeDecode();
                     uncompressedTokenStream = rangeDecode.uncompress(CompressionUtils.wrap(compressedTokenStream));
                 } else {
-                    final RANSNx16Decode ransDecode = new RANSNx16Decode();
-                    uncompressedTokenStream = ransDecode.uncompress(CompressionUtils.wrap(compressedTokenStream));
+                    final RANSNx16Decode ransDecode =
+                            sharedRansDecoder != null ? sharedRansDecoder : new RANSNx16Decode();
+                    uncompressedTokenStream = ByteBuffer.wrap(ransDecode.uncompress(compressedTokenStream))
+                            .order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 }
                 getStreamsForPos(tokenPosition)[tokenType] = uncompressedTokenStream;
             }
         }
     }
 
+    /**
+     * Return the array of token streams for a given column position.
+     * The returned array is indexed by token type constant (e.g., {@link #TOKEN_TYPE}).
+     *
+     * @param pos the column position (0-based)
+     * @return array of ByteBuffers indexed by token type; entries may be null
+     */
     public ByteBuffer[] getStreamsForPos(final int pos) {
         return tokenStreams[pos];
     }
 
+    /**
+     * Return the token stream for a specific position and token type.
+     *
+     * @param tokenPosition the column position (0-based)
+     * @param tokenType the token type constant (e.g., {@link #TOKEN_STRING})
+     * @return the ByteBuffer for that stream, or null if not present
+     */
     public ByteBuffer getStream(final int tokenPosition, final int tokenType) {
         return getStreamsForPos(tokenPosition)[tokenType];
     }

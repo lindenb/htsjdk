@@ -1,5 +1,11 @@
 package htsjdk.tribble.gff;
 
+import htsjdk.samtools.util.CloserUtil;
+import htsjdk.samtools.util.FileExtensions;
+import htsjdk.samtools.util.IOUtil;
+import htsjdk.samtools.util.Log;
+import htsjdk.tribble.TribbleException;
+import htsjdk.tribble.readers.LineIterator;
 import java.io.BufferedReader;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -18,25 +24,17 @@ import java.util.Map;
 import java.util.function.Predicate;
 import java.util.zip.GZIPInputStream;
 
-import htsjdk.samtools.util.CloserUtil;
-import htsjdk.samtools.util.FileExtensions;
-import htsjdk.samtools.util.IOUtil;
-import htsjdk.samtools.util.Log;
-import htsjdk.tribble.TribbleException;
-import htsjdk.tribble.readers.LineIterator;
-
 /**
  * Codec for parsing GTF files
  * @author Pierre Lindenbaum
- * 
+ *
  * This codec reads GTF file.
  * In `DecodeDepth.DEEP` mode, the features with type="gene" have children with type="transcript|mrna" and `gene_id` linked to the gene.
  * Other features having an attribute `transcript_id` linked to their transcript.
  */
-
 public class GtfCodec extends AbstractGxxCodec {
 
-    private final static Log logger = Log.getInstance(GtfCodec.class);
+    private static final Log logger = Log.getInstance(GtfCodec.class);
     private final Map<String, Gff3FeatureImpl> id2gene = new HashMap<>();
     private final Map<String, Gff3FeatureImpl> id2transcripts = new HashMap<>();
     private final Map<String, List<Gff3FeatureImpl>> id2TranscriptComponents = new HashMap<>();
@@ -91,14 +89,12 @@ public class GtfCodec extends AbstractGxxCodec {
 
         final String line = lineIterator.next();
 
-        if (line.startsWith(GtfConstants.COMMENT_START)) {
-            commentsWithLineNumbers.put(currentLine,
-                    line.substring(GtfConstants.COMMENT_START.length()));
+        if (line.startsWith(AbstractGxxConstants.COMMENT_START)) {
+            commentsWithLineNumbers.put(currentLine, line.substring(AbstractGxxConstants.COMMENT_START.length()));
             return featuresToFlush.poll();
         }
 
-        final Gff3FeatureImpl thisFeature =
-                new Gff3FeatureImpl(parseLine(line, currentLine, super.filterOutAttribute));
+        final Gff3FeatureImpl thisFeature = new Gff3FeatureImpl(parseLine(line, currentLine, super.filterOutAttribute));
         super.activeFeatures.add(thisFeature);
 
         switch (depth) {
@@ -108,30 +104,29 @@ public class GtfCodec extends AbstractGxxCodec {
                 break;
             case DEEP:
                 if (isGene(thisFeature)) {
-                    final String gene_id = thisFeature.getUniqueAttribute(GtfConstants.GENE_ID)
-                            .orElseThrow(() -> new TribbleException(
-                                    "attribute " + GtfConstants.GENE_ID + " missing in " + line));
+                    final String gene_id = thisFeature
+                            .getUniqueAttribute(GtfConstants.GENE_ID)
+                            .orElseThrow(() ->
+                                    new TribbleException("attribute " + GtfConstants.GENE_ID + " missing in " + line));
                     if (id2gene.containsKey(gene_id)) {
                         throw new TribbleException("duplicate gene " + gene_id + "  in " + line);
                     }
                     id2gene.put(gene_id, thisFeature);
                 } else if (isTranscript(thisFeature)) {
-                    final String transcript_id =
-                            thisFeature.getUniqueAttribute(GtfConstants.TRANSCRIPT_ID)
-                                    .orElseThrow(() -> new TribbleException("attribute "
-                                            + GtfConstants.TRANSCRIPT_ID + " missing in " + line));
+                    final String transcript_id = thisFeature
+                            .getUniqueAttribute(GtfConstants.TRANSCRIPT_ID)
+                            .orElseThrow(() -> new TribbleException(
+                                    "attribute " + GtfConstants.TRANSCRIPT_ID + " missing in " + line));
                     if (id2transcripts.containsKey(transcript_id)) {
-                        throw new TribbleException(
-                                "duplicate transcript " + transcript_id + "  in " + line);
+                        throw new TribbleException("duplicate transcript " + transcript_id + "  in " + line);
                     }
                     id2transcripts.put(transcript_id, thisFeature);
                 } else if (thisFeature.hasAttribute(GtfConstants.TRANSCRIPT_ID)) {
-                    final String transcript_id =
-                            thisFeature.getUniqueAttribute(GtfConstants.TRANSCRIPT_ID)
-                                    .orElseThrow(() -> new TribbleException("attribute "
-                                            + GtfConstants.TRANSCRIPT_ID + " missing in " + line));
-                    List<Gff3FeatureImpl> components =
-                            this.id2TranscriptComponents.get(transcript_id);
+                    final String transcript_id = thisFeature
+                            .getUniqueAttribute(GtfConstants.TRANSCRIPT_ID)
+                            .orElseThrow(() -> new TribbleException(
+                                    "attribute " + GtfConstants.TRANSCRIPT_ID + " missing in " + line));
+                    List<Gff3FeatureImpl> components = this.id2TranscriptComponents.get(transcript_id);
                     if (components == null) {
                         components = new ArrayList<>();
                         this.id2TranscriptComponents.put(transcript_id, components);
@@ -139,7 +134,8 @@ public class GtfCodec extends AbstractGxxCodec {
                     components.add(thisFeature);
                 }
                 break;
-            default: throw new IllegalStateException(depth.name());
+            default:
+                throw new IllegalStateException(depth.name());
         }
 
         return featuresToFlush.poll();
@@ -154,14 +150,14 @@ public class GtfCodec extends AbstractGxxCodec {
     /** parse attributes for GTF */
     static Map<String, List<String>> parseAttributes(final String attributesString)
             throws UnsupportedEncodingException {
-        if (attributesString.trim().equals(GtfConstants.UNDEFINED_FIELD_VALUE)) {
+        if (attributesString.trim().equals(AbstractGxxConstants.UNDEFINED_FIELD_VALUE)) {
             return Collections.emptyMap();
         }
         final Map<String, List<String>> attributes = new LinkedHashMap<>();
 
         final int len = attributesString.length();
         int i = 0;
-        for (;;) {
+        for (; ; ) {
             // skip whitespaces
             while (i < len && Character.isWhitespace(attributesString.charAt(i))) {
                 i++;
@@ -178,9 +174,8 @@ public class GtfCodec extends AbstractGxxCodec {
             while (i < len && !Character.isWhitespace(attributesString.charAt(i))) {
                 char c = attributesString.charAt(i);
                 if (c == Gff3Constants.KEY_VALUE_SEPARATOR) {
-                    throw new TribbleException(
-                            "unexpected gff3 separator " + Gff3Constants.KEY_VALUE_SEPARATOR
-                                    + " in gtf line " + attributesString);
+                    throw new TribbleException("unexpected gff3 separator " + Gff3Constants.KEY_VALUE_SEPARATOR
+                            + " in gtf line " + attributesString);
                 }
                 keyBuilder.append(c);
                 i++;
@@ -205,23 +200,19 @@ public class GtfCodec extends AbstractGxxCodec {
                 if (c == AbstractGxxConstants.ATTRIBUTE_DELIMITER) { // no value
                     logger.warn("no value for '" + key + "' in " + attributesString);
                 } else if (c == Gff3Constants.KEY_VALUE_SEPARATOR) {
-                    throw new TribbleException(
-                            "unexpected gff3 separator '" + Gff3Constants.KEY_VALUE_SEPARATOR
-                                    + "' in gtf line " + attributesString);
+                    throw new TribbleException("unexpected gff3 separator '" + Gff3Constants.KEY_VALUE_SEPARATOR
+                            + "' in gtf line " + attributesString);
                 }
                 // quoted string
                 else if (c == '\"' || c == '\'') {
                     final char quote_symbol = c;
                     i++;
-                    for (;;) {
-                        if (i >= len)
-                            throw new TribbleException(
-                                    "unclosed quoted string in " + attributesString);
+                    for (; ; ) {
+                        if (i >= len) throw new TribbleException("unclosed quoted string in " + attributesString);
                         c = attributesString.charAt(i);
                         if (c == '\\') {
                             if (i + 1 >= len)
-                                throw new TribbleException(
-                                        "unclosed escape symbol in " + attributesString);
+                                throw new TribbleException("unclosed escape symbol in " + attributesString);
                             ++i;
                             c = attributesString.charAt(i);
                             switch (c) {
@@ -250,8 +241,7 @@ public class GtfCodec extends AbstractGxxCodec {
                             i++;
                         }
                     } // end of for
-                } else /* not a quoted string, for example, a number */
-                {
+                } else /* not a quoted string, for example, a number */ {
                     while (i < len) {
                         c = attributesString.charAt(i);
                         if (c == Gff3Constants.KEY_VALUE_SEPARATOR) {
@@ -259,8 +249,7 @@ public class GtfCodec extends AbstractGxxCodec {
                                     + Gff3Constants.KEY_VALUE_SEPARATOR + "' in gtf line "
                                     + attributesString);
                         }
-                        if (Character.isWhitespace(c)
-                                || c == AbstractGxxConstants.ATTRIBUTE_DELIMITER) {
+                        if (Character.isWhitespace(c) || c == AbstractGxxConstants.ATTRIBUTE_DELIMITER) {
                             break;
                         }
                         valueBuilder.append(c);
@@ -303,23 +292,22 @@ public class GtfCodec extends AbstractGxxCodec {
             }
 
             // Crack open the file and look at the top of it:
-            final InputStream inputStream =
-                    IOUtil.hasGzipFileExtension(p) ? new GZIPInputStream(Files.newInputStream(p))
-                            : Files.newInputStream(p);
+            final InputStream inputStream = IOUtil.hasGzipFileExtension(p)
+                    ? new GZIPInputStream(Files.newInputStream(p))
+                    : Files.newInputStream(p);
 
             try (BufferedReader br = new BufferedReader(new InputStreamReader(inputStream))) {
                 String line;
-                for (;;) {
+                for (; ; ) {
                     line = br.readLine();
                     if (line == null) {
                         return false;
                     }
-                    if (line.startsWith(GtfConstants.COMMENT_START)) {
+                    if (line.startsWith(AbstractGxxConstants.COMMENT_START)) {
                         continue;
                     }
                     return canDecodeFirstLine(line);
                 }
-
             }
 
         } catch (final FileNotFoundException ex) {
@@ -328,9 +316,7 @@ public class GtfCodec extends AbstractGxxCodec {
         } catch (final IOException ex) {
             return false;
         }
-
     }
-
 
     /**
      * move active top level features to featuresToFlush. clear active features.
@@ -339,8 +325,8 @@ public class GtfCodec extends AbstractGxxCodec {
 
         this.id2transcripts.values().stream().forEach(FEAT -> {
             final String gene_id = FEAT.getUniqueAttribute(GtfConstants.GENE_ID)
-                    .orElseThrow(() -> new TribbleException(
-                            "attribute " + GtfConstants.GENE_ID + " missing in " + FEAT));
+                    .orElseThrow(
+                            () -> new TribbleException("attribute " + GtfConstants.GENE_ID + " missing in " + FEAT));
             if (!id2gene.containsKey(gene_id)) {
                 throw new TribbleException("undefined gene " + gene_id + "  in " + FEAT);
             }
@@ -350,24 +336,27 @@ public class GtfCodec extends AbstractGxxCodec {
 
         this.id2TranscriptComponents.values().stream().flatMap(L -> L.stream()).forEach(FEAT -> {
             final String transcript_id = FEAT.getUniqueAttribute(GtfConstants.TRANSCRIPT_ID)
-                    .orElseThrow(() -> new TribbleException(
-                            "attribute " + GtfConstants.TRANSCRIPT_ID + " missing in " + FEAT));
+                    .orElseThrow(() ->
+                            new TribbleException("attribute " + GtfConstants.TRANSCRIPT_ID + " missing in " + FEAT));
             if (!id2transcripts.containsKey(transcript_id)) {
-                throw new TribbleException(
-                        "undefined transcript " + transcript_id + "  in " + FEAT);
+                throw new TribbleException("undefined transcript " + transcript_id + "  in " + FEAT);
             }
             final Gff3FeatureImpl transcriptFeat = id2transcripts.get(transcript_id);
-            
+
             /* check they share the same gene_id */
-            if(transcriptFeat.hasAttribute(GtfConstants.GENE_ID) && FEAT.hasAttribute(GtfConstants.GENE_ID) &&
-                    !transcriptFeat.getUniqueAttribute(GtfConstants.GENE_ID).get().equals(FEAT.getUniqueAttribute(GtfConstants.GENE_ID).get()) ) {
+            if (transcriptFeat.hasAttribute(GtfConstants.GENE_ID)
+                    && FEAT.hasAttribute(GtfConstants.GENE_ID)
+                    && !transcriptFeat
+                            .getUniqueAttribute(GtfConstants.GENE_ID)
+                            .get()
+                            .equals(FEAT.getUniqueAttribute(GtfConstants.GENE_ID)
+                                    .get())) {
                 throw new TribbleException(
                         "same transcript_id bit no the same gene_id" + transcriptFeat + "  and " + FEAT);
             }
-            
+
             FEAT.addParent(transcriptFeat);
         });
-
 
         featuresToFlush.addAll(activeFeatures);
         id2transcripts.clear();
@@ -376,12 +365,13 @@ public class GtfCodec extends AbstractGxxCodec {
         super.activeFeatures.clear();
     }
 
-
-
     @Override
     public boolean isDone(LineIterator lineIterator) {
-        return !lineIterator.hasNext() && id2gene.isEmpty() && id2transcripts.isEmpty()
-                && id2TranscriptComponents.isEmpty() && featuresToFlush.isEmpty()
+        return !lineIterator.hasNext()
+                && id2gene.isEmpty()
+                && id2transcripts.isEmpty()
+                && id2TranscriptComponents.isEmpty()
+                && featuresToFlush.isEmpty()
                 && super.activeFeatures.isEmpty();
     }
 

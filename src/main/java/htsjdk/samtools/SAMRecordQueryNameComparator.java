@@ -44,15 +44,15 @@ public class SAMRecordQueryNameComparator implements SAMRecordComparator, Serial
         if (r1Paired || r2Paired) {
             if (!r1Paired) return 1;
             else if (!r2Paired) return -1;
-            else if (samRecord1.getFirstOfPairFlag()  && samRecord2.getSecondOfPairFlag()) return -1;
+            else if (samRecord1.getFirstOfPairFlag() && samRecord2.getSecondOfPairFlag()) return -1;
             else if (samRecord1.getSecondOfPairFlag() && samRecord2.getFirstOfPairFlag()) return 1;
         }
 
         if (samRecord1.getReadNegativeStrandFlag() != samRecord2.getReadNegativeStrandFlag()) {
-            return (samRecord1.getReadNegativeStrandFlag()? 1: -1);
+            return (samRecord1.getReadNegativeStrandFlag() ? 1 : -1);
         }
         if (samRecord1.isSecondaryAlignment() != samRecord2.isSecondaryAlignment()) {
-            return samRecord2.isSecondaryAlignment()? -1: 1;
+            return samRecord2.isSecondaryAlignment() ? -1 : 1;
         }
         if (samRecord1.getSupplementaryAlignmentFlag() != samRecord2.getSupplementaryAlignmentFlag()) {
             return samRecord2.getSupplementaryAlignmentFlag() ? -1 : 1;
@@ -74,7 +74,7 @@ public class SAMRecordQueryNameComparator implements SAMRecordComparator, Serial
      * are equal enough that their ordering in a sorted SAM file would be arbitrary,
      * this method returns 0.
      *
-     * @return negative if samRecord1 < samRecord2,  0 if equal, else positive
+     * @return negative if {@code samRecord1 < samRecord2}, 0 if equal, else positive
      */
     @Override
     public int fileOrderCompare(final SAMRecord samRecord1, final SAMRecord samRecord2) {

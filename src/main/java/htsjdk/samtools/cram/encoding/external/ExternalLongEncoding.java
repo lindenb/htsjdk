@@ -18,12 +18,11 @@
 package htsjdk.samtools.cram.encoding.external;
 
 import htsjdk.samtools.cram.encoding.CRAMCodec;
+import htsjdk.samtools.cram.io.CRAMByteReader;
+import htsjdk.samtools.cram.io.CRAMByteWriter;
 import htsjdk.samtools.cram.io.ITF8;
 import htsjdk.samtools.cram.structure.SliceBlocksReadStreams;
 import htsjdk.samtools.cram.structure.SliceBlocksWriteStreams;
-
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 
 public final class ExternalLongEncoding extends ExternalEncoding<Long> {
     public ExternalLongEncoding(final int externalBlockContentId) {
@@ -41,9 +40,15 @@ public final class ExternalLongEncoding extends ExternalEncoding<Long> {
     }
 
     @Override
-    public CRAMCodec<Long> buildCodec(final SliceBlocksReadStreams sliceBlocksReadStreams, final SliceBlocksWriteStreams sliceBlocksWriteStreams) {
-        final ByteArrayInputStream is = sliceBlocksReadStreams == null ? null : sliceBlocksReadStreams.getExternalInputStream(externalBlockContentId);
-        final ByteArrayOutputStream os = sliceBlocksWriteStreams == null ? null : sliceBlocksWriteStreams.getExternalOutputStream(externalBlockContentId);
-        return new ExternalLongCodec(is, os);
+    public CRAMCodec<Long> buildCodec(
+            final SliceBlocksReadStreams sliceBlocksReadStreams,
+            final SliceBlocksWriteStreams sliceBlocksWriteStreams) {
+        final CRAMByteReader reader = sliceBlocksReadStreams == null
+                ? null
+                : sliceBlocksReadStreams.getExternalReader(externalBlockContentId);
+        final CRAMByteWriter writer = sliceBlocksWriteStreams == null
+                ? null
+                : sliceBlocksWriteStreams.getExternalWriter(externalBlockContentId);
+        return new ExternalLongCodec(reader, writer);
     }
 }

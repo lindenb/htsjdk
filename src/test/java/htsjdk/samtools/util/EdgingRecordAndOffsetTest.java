@@ -27,19 +27,18 @@ import htsjdk.HtsjdkTest;
 import htsjdk.samtools.SAMFileHeader;
 import htsjdk.samtools.SAMRecord;
 import org.testng.Assert;
-import org.testng.annotations.BeforeTest;
+import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
 /**
  * @author Mariia_Zueva@epam.com, EPAM Systems, Inc. <www.epam.com>
  */
-
 public class EdgingRecordAndOffsetTest extends HtsjdkTest {
     private final byte[] qualities = {30, 50, 50, 60, 60, 70, 70, 70, 80, 90};
     private final byte[] bases = {'A', 'C', 'G', 'T', 'A', 'C', 'G', 'T', 'T', 'C'};
     private SAMRecord record;
 
-    @BeforeTest
+    @BeforeMethod
     public void setUp() {
         record = new SAMRecord(new SAMFileHeader());
         record.setReadName("testRecord");

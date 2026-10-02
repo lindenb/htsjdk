@@ -23,32 +23,41 @@
  */
 package htsjdk.samtools.filter;
 
+import htsjdk.samtools.SAMFileHeader;
+import htsjdk.samtools.SAMRecord;
 import java.io.File;
 import java.io.IOException;
 import java.io.Reader;
 
-import htsjdk.samtools.SAMFileHeader;
-import htsjdk.samtools.SAMRecord;
-
 /**
- * javascript based read filter
- * 
- * 
- * The script puts the following variables in the script context:
+ * JavaScript-based {@link SamRecordFilter}.
  *
- * - 'record' a SamRecord (
- * https://github.com/samtools/htsjdk/blob/master/src/java/htsjdk/samtools/
- * SAMRecord.java ) - 'header' (
- * https://github.com/samtools/htsjdk/blob/master/src/java/htsjdk/samtools/
- * SAMFileHeader.java )
- * 
+ * <p>The user-supplied script is evaluated against each {@link SAMRecord} with the following
+ * variables in scope:
+ *
+ * <ul>
+ *   <li>{@code record} - the {@link SAMRecord} being evaluated</li>
+ *   <li>{@code header} - the {@link SAMFileHeader} associated with the reader</li>
+ * </ul>
+ *
+ * <p>Example: keep only records with mapping quality >= 30:
+ * <pre>{@code
+ *     new JavascriptSamRecordFilter("record.getMappingQuality() >= 30;", header)
+ * }</pre>
+ *
+ * <p><b>Runtime requirement:</b> as of htsjdk 5.0.0, htsjdk does not ship a JavaScript engine as
+ * a runtime dependency. To use this class, add a JSR-223-compatible JavaScript engine
+ * (e.g. {@code org.openjdk.nashorn:nashorn-core}) to your runtime classpath. If no engine is
+ * available, the constructor throws a {@link htsjdk.samtools.util.RuntimeScriptException} whose
+ * message lists the dependency coordinates.
+ *
  * @author Pierre Lindenbaum PhD Institut du Thorax - INSERM - Nantes - France
  */
 public class JavascriptSamRecordFilter extends AbstractJavascriptFilter<SAMFileHeader, SAMRecord>
         implements SamRecordFilter {
     /**
      * constructor using a javascript File
-     * 
+     *
      * @param scriptFile
      *            the javascript file to be compiled
      * @param header
@@ -60,7 +69,7 @@ public class JavascriptSamRecordFilter extends AbstractJavascriptFilter<SAMFileH
 
     /**
      * constructor using a javascript expression
-     * 
+     *
      * @param scriptExpression
      *            the javascript expression to be compiled
      * @param header
@@ -72,7 +81,7 @@ public class JavascriptSamRecordFilter extends AbstractJavascriptFilter<SAMFileH
 
     /**
      * constructor using a java.io.Reader
-     * 
+     *
      * @param scriptReader
      *            the javascript reader to be compiled. will be closed
      * @param header

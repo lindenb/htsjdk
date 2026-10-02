@@ -3,7 +3,6 @@ package htsjdk.samtools.cram.compression.fqzcomp;
 import htsjdk.samtools.cram.CRAMException;
 import htsjdk.samtools.cram.compression.CompressionUtils;
 import htsjdk.samtools.cram.compression.range.RangeCoder;
-
 import java.nio.ByteBuffer;
 
 /**
@@ -17,7 +16,15 @@ public class FQZCompDecode {
     private static final int NUMBER_OF_SYMBOLS = 256;
     private static int SUPPORTED_FQZCOMP_VERSION = 5; // 5 because the spec says so
 
-    public static ByteBuffer uncompress( final ByteBuffer inBuffer) {
+    /**
+     * Decompress a FQZComp-compressed quality score block. Reads the uncompressed size, version,
+     * parameters, and then decodes quality symbols using adaptive arithmetic coding with the
+     * context model defined by the parameters.
+     *
+     * @param inBuffer the compressed FQZComp data (consumed by this call)
+     * @return a rewound ByteBuffer containing the decompressed quality scores
+     */
+    public static ByteBuffer uncompress(final ByteBuffer inBuffer) {
         final int outBufferLength = CompressionUtils.readUint7(inBuffer);
         final int version = inBuffer.get() & 0xFF;
         if (version != SUPPORTED_FQZCOMP_VERSION) {
@@ -32,16 +39,11 @@ public class FQZCompDecode {
 
         final ByteBuffer outBuffer = CompressionUtils.allocateByteBuffer(outBufferLength);
         FQZParam fqzParam = null;
-        for (int i = 0, last = 0; i < outBufferLength;) {
+        for (int i = 0, last = 0; i < outBufferLength; ) {
             fqzState.resizeArrays(fqzState.getReadOrdinal());
             if (fqzState.getBases() == 0) {
                 fqzState.setContext(0);
-                decodeFQZNewRecord(
-                        inBuffer,
-                        rangeCoder,
-                        fqzModels,
-                        fqzParams,
-                        fqzState);
+                decodeFQZNewRecord(inBuffer, rangeCoder, fqzModels, fqzParams, fqzState);
                 if (fqzState.getIsDuplicate() == true) {
                     for (int j = 0; j < fqzState.getRecordLength(); j++) {
                         outBuffer.put(i + j, outBuffer.get(i + j - fqzState.getRecordLength()));
@@ -68,7 +70,7 @@ public class FQZCompDecode {
             last = fqzUpdateContext(fqzParam, fqzState, quality);
             fqzState.setContext(last);
         }
-        if (fqzParams.getFQZFlags().doReverse()){
+        if (fqzParams.getFQZFlags().doReverse()) {
             reverseQualities(outBuffer, outBufferLength, fqzState);
         }
 
@@ -76,8 +78,10 @@ public class FQZCompDecode {
         return outBuffer;
     }
 
-
-    // If duplicate returns 1, else 0
+    /**
+     * Decode the header for a new record: selector, length, reverse flag, and duplicate flag.
+     * Updates the FQZ state with the decoded record metadata.
+     */
     public static void decodeFQZNewRecord(
             final ByteBuffer inBuffer,
             final RangeCoder rangeCoder,
@@ -118,23 +122,36 @@ public class FQZCompDecode {
                 state.setIsDuplicate(true);
             }
         }
-        state.setBases(len);  // number of remaining bytes in this record
+        state.setBases(len); // number of remaining bytes in this record
         state.setDelta(0);
         state.setQualityContext(0);
         state.setPreviousQuality(0);
         state.setReadOrdinal(state.getReadOrdinal() + 1);
     }
 
-    public static int fqzUpdateContext(final FQZParam params,
-                                       final FQZState state,
-                                       final int quality) {
+    /**
+     * Update the 16-bit context value after encoding/decoding a quality score. Incorporates
+     * quality history, position, delta, and selector into the context based on the parameter
+     * configuration. Also decrements the remaining bases counter.
+     *
+     * @param params the parameter block controlling context bit allocation
+     * @param state the mutable encoder/decoder state
+     * @param quality the quality value just encoded/decoded
+     * @return the new 16-bit context value
+     */
+    public static int fqzUpdateContext(final FQZParam params, final FQZState state, final int quality) {
 
         int last = params.getContext();
-        state.setQualityContext(((state.getQualityContext() << params.getQualityContextShift()) + params.getQualityContextTable()[quality]) >>> 0);
-        last += ((state.getQualityContext() & ((1 << params.getQualityContextBits()) - 1)) << params.getQualityContextLocation()) >>> 0;
+        state.setQualityContext(((state.getQualityContext() << params.getQualityContextShift())
+                        + params.getQualityContextTable()[quality])
+                >>> 0);
+        last += ((state.getQualityContext() & ((1 << params.getQualityContextBits()) - 1))
+                        << params.getQualityContextLocation())
+                >>> 0;
 
         if (params.isDoPos()) {
-            last += params.getPositionContextTable()[Math.min(state.getBases(), 1023)] << params.getPositionContextLocation();
+            last += params.getPositionContextTable()[Math.min(state.getBases(), 1023)]
+                    << params.getPositionContextLocation();
         }
         if (params.isDoDelta()) {
             last += params.getDeltaContextTable()[Math.min(state.getDelta(), 255)] << params.getDeltaContextLocation();
@@ -144,22 +161,27 @@ public class FQZCompDecode {
         if (params.isDoSel()) {
             last += state.getSelector() << params.getSelectorContextLocation();
         }
-        state.setBases(state.getBases()-1);
+        state.setBases(state.getBases() - 1);
         return last & 0xffff;
     }
 
-    public static void reverseQualities(final ByteBuffer outBuffer, final int outBufferLength, final FQZState fqzState) {
+    /**
+     * Reverse quality score arrays for records that were flagged for reversal during encoding.
+     * Called after all quality scores have been decoded when the global DO_REVERSE flag is set.
+     */
+    public static void reverseQualities(
+            final ByteBuffer outBuffer, final int outBufferLength, final FQZState fqzState) {
         final boolean[] toReverse = fqzState.getReverseArray();
         final int[] qualityLengths = fqzState.getQualityLengthArray();
         final int nRecs = fqzState.getReadOrdinal();
 
-        for (int rec = 0, idx = 0; idx < outBufferLength && rec != nRecs;) {
+        for (int rec = 0, idx = 0; idx < outBufferLength && rec != nRecs; ) {
             if (toReverse[rec]) {
                 int j = 0;
                 int k = qualityLengths[rec] - 1;
                 while (j < k) {
                     byte tmp = outBuffer.get(idx + j);
-                    outBuffer.put(idx + j,outBuffer.get(idx + k));
+                    outBuffer.put(idx + j, outBuffer.get(idx + k));
                     outBuffer.put(idx + k, tmp);
                     j++;
                     k--;
@@ -168,5 +190,4 @@ public class FQZCompDecode {
             idx += qualityLengths[rec++];
         }
     }
-
 }

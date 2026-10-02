@@ -26,7 +26,10 @@ package htsjdk.samtools.cram.structure;
 
 import htsjdk.samtools.cram.CRAMException;
 import htsjdk.samtools.cram.compression.ExternalCompressor;
-import htsjdk.samtools.cram.compression.rans.rans4x8.RANS4x8Params;
+import htsjdk.samtools.cram.compression.TrialCompressor;
+import htsjdk.samtools.cram.compression.nametokenisation.NameTokenisationDecode;
+import htsjdk.samtools.cram.compression.range.RangeParams;
+import htsjdk.samtools.cram.compression.rans.RANSNx16Params;
 import htsjdk.samtools.cram.encoding.CRAMEncoding;
 import htsjdk.samtools.cram.encoding.external.ByteArrayStopEncoding;
 import htsjdk.samtools.cram.encoding.external.ExternalByteEncoding;
@@ -36,17 +39,17 @@ import htsjdk.samtools.cram.io.ITF8;
 import htsjdk.samtools.cram.io.InputStreamUtils;
 import htsjdk.samtools.cram.structure.block.Block;
 import htsjdk.samtools.cram.structure.block.BlockCompressionMethod;
+import htsjdk.samtools.util.Log;
 import htsjdk.utils.ValidationUtils;
-
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
-import htsjdk.samtools.util.Log;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -76,12 +79,15 @@ import java.util.TreeMap;
 public class CompressionHeaderEncodingMap {
 
     // Set of obsolete DataSeries that are ignored on CRAM read
-    public static final Set<DataSeries> DATASERIES_NOT_READ_BY_HTSJDK = Collections.unmodifiableSet(new LinkedHashSet<DataSeries>() {{
-        add(DataSeries.TC_TagCount);
-        add(DataSeries.TN_TagNameAndType);
-    }});
+    public static final Set<DataSeries> DATASERIES_NOT_READ_BY_HTSJDK =
+            Collections.unmodifiableSet(new LinkedHashSet<DataSeries>() {
+                {
+                    add(DataSeries.TC_TagCount);
+                    add(DataSeries.TN_TagNameAndType);
+                }
+            });
 
-    private final static Log LOG = Log.getInstance(CompressionHeaderEncodingMap.class);
+    private static final Log LOG = Log.getInstance(CompressionHeaderEncodingMap.class);
 
     // Encoding descriptors for each data series. (These encodings can be either EXTERNAL or CORE, although
     // the spec does not make a clear distinction between EXTERNAL and CODE for encodings; only for blocks.
@@ -100,53 +106,88 @@ public class CompressionHeaderEncodingMap {
     private final CompressorCache compressorCache = new CompressorCache();
 
     /**
-     * Constructor used to create the default encoding map for writing CRAMs. The encoding strategy
-     * parameter values are used to set compression levels, etc, but any encoding map embedded is ignored
-     * since this uses the default strategy.
+     * Constructor used to create the encoding map for writing CRAMs. The per-DataSeries compressor
+     * assignments are read from the strategy's compressor map (set by {@link CRAMCompressionProfile}).
      *
-     * @param encodingStrategy {@link CRAMEncodingStrategy} containing parameter values to use when creating
-     *                                                     the encoding map
+     * <p>Most data series use a plain external encoding with the specified compressor. Special cases:
+     * <ul>
+     *   <li>{@code RN_ReadName} with {@code NAME_TOKENISER}: uses {@code ByteArrayStopEncoding} with
+     *       the name tokeniser separator</li>
+     *   <li>{@code IN_Insertion} and {@code SC_SoftClip}: use {@code ByteArrayStopEncoding} with tab delimiter</li>
+     *   <li>{@code RN_ReadName} without {@code NAME_TOKENISER}: uses {@code ByteArrayStopEncoding} with tab</li>
+     * </ul>
+     *
+     * @param encodingStrategy {@link CRAMEncodingStrategy} containing the compressor map and compression levels
      */
     public CompressionHeaderEncodingMap(final CRAMEncodingStrategy encodingStrategy) {
         ValidationUtils.nonNull(encodingStrategy, "An encoding strategy must be provided");
-        ValidationUtils.validateArg(
-                encodingStrategy.getCustomCompressionHeaderEncodingMap() == null,
-                "A custom compression map cannot be used with this constructor");
+        final EnumMap<DataSeries, CompressorDescriptor> compressorMap = encodingStrategy.getCompressorMap();
+        ValidationUtils.nonNull(compressorMap, "Encoding strategy must have a compressor map");
+        final EnumMap<DataSeries, java.util.List<CompressorDescriptor>> trialMap =
+                encodingStrategy.getTrialCandidatesMap();
 
-        // NOTE: all of these encodings use external blocks and compressors for actual CRAM
-        // data. The only use of core block encodings are as params for other (external)
-        // encodings, i.e., the ByteArrayLenEncoding used for tag data uses a core (sub-)encoding
-        // to store the length of the array that is stored in an external block.
-        putExternalRansOrderZeroEncoding(DataSeries.AP_AlignmentPositionOffset);
-        putExternalRansOrderOneEncoding(DataSeries.BA_Base);
-        // the BB data series is not used by this implementation when writing CRAMs
-        putExternalRansOrderOneEncoding(DataSeries.BF_BitFlags);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.BS_BaseSubstitutionCode);
-        putExternalRansOrderOneEncoding(DataSeries.CF_CompressionBitFlags);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.DL_DeletionLength);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.FC_FeatureCode);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.FN_NumberOfReadFeatures);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.FP_FeaturePosition);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.HC_HardClip);
-        putExternalByteArrayStopTabGzipEncoding(encodingStrategy, DataSeries.IN_Insertion);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.MF_MateBitFlags);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.MQ_MappingQualityScore);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.NF_RecordsToNextFragment);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.NP_NextFragmentAlignmentStart);
-        putExternalRansOrderOneEncoding(DataSeries.NS_NextFragmentReferenceSequenceID);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.PD_padding);
-        // the QQ data series is not used by this implementation when writing CRAMs
-        putExternalRansOrderOneEncoding(DataSeries.QS_QualityScore);
-        putExternalRansOrderOneEncoding(DataSeries.RG_ReadGroup);
-        putExternalRansOrderZeroEncoding(DataSeries.RI_RefId);
-        putExternalRansOrderOneEncoding(DataSeries.RL_ReadLength);
-        putExternalByteArrayStopTabGzipEncoding(encodingStrategy, DataSeries.RN_ReadName);
-        putExternalGzipEncoding(encodingStrategy, DataSeries.RS_RefSkip);
-        putExternalByteArrayStopTabGzipEncoding(encodingStrategy, DataSeries.SC_SoftClip);
-        // the TC data series is obsolete
-        putExternalGzipEncoding(encodingStrategy, DataSeries.TL_TagIdList);
-        // the TN data series is obsolete
-        putExternalRansOrderOneEncoding(DataSeries.TS_InsertSize);
+        for (final Map.Entry<DataSeries, CompressorDescriptor> entry : compressorMap.entrySet()) {
+            final DataSeries ds = entry.getKey();
+            final CompressorDescriptor desc = entry.getValue();
+
+            // Build the compressor, potentially wrapping in TrialCompressor if trial candidates exist
+            final ExternalCompressor compressor = buildCompressor(ds, desc, trialMap);
+
+            // Data series with special encoding types
+            if (ds == DataSeries.RN_ReadName) {
+                if (desc.method() == BlockCompressionMethod.NAME_TOKENISER) {
+                    putExternalEncoding(
+                            ds,
+                            new ByteArrayStopEncoding(
+                                            NameTokenisationDecode.NAME_SEPARATOR, ds.getExternalBlockContentId())
+                                    .toEncodingDescriptor(),
+                            compressor);
+                } else {
+                    putExternalEncoding(
+                            ds,
+                            new ByteArrayStopEncoding((byte) '\t', ds.getExternalBlockContentId())
+                                    .toEncodingDescriptor(),
+                            compressor);
+                }
+            } else if (ds == DataSeries.IN_Insertion || ds == DataSeries.SC_SoftClip) {
+                putExternalEncoding(
+                        ds,
+                        new ByteArrayStopEncoding((byte) '\t', ds.getExternalBlockContentId()).toEncodingDescriptor(),
+                        compressor);
+            } else {
+                putExternalEncoding(ds, compressor);
+            }
+        }
+    }
+
+    /**
+     * Build a compressor for a data series, wrapping in {@link TrialCompressor} if additional
+     * trial candidates are configured for that series.
+     */
+    /**
+     * Build a compressor for a data series, wrapping in {@link TrialCompressor} if additional
+     * trial candidates are configured for that series.
+     */
+    private ExternalCompressor buildCompressor(
+            final DataSeries ds,
+            final CompressorDescriptor primaryDesc,
+            final EnumMap<DataSeries, java.util.List<CompressorDescriptor>> trialMap) {
+        final ExternalCompressor primary =
+                compressorCache.getCompressorForMethod(primaryDesc.method(), primaryDesc.arg());
+
+        if (trialMap != null && trialMap.containsKey(ds)) {
+            final java.util.List<CompressorDescriptor> trialDescs = trialMap.get(ds);
+            if (trialDescs != null && !trialDescs.isEmpty()) {
+                final java.util.List<ExternalCompressor> candidates = new java.util.ArrayList<>();
+                candidates.add(primary);
+                for (final CompressorDescriptor td : trialDescs) {
+                    candidates.add(compressorCache.getCompressorForMethod(td.method(), td.arg()));
+                }
+                return new TrialCompressor(candidates);
+            }
+        }
+
+        return primary;
     }
 
     /**
@@ -162,7 +203,7 @@ public class CompressionHeaderEncodingMap {
         final int mapSize = ITF8.readUnsignedITF8(buffer);
 
         for (int i = 0; i < mapSize; i++) {
-            final String dataSeriesAbbreviation = new String(new byte[]{buffer.get(), buffer.get()});
+            final String dataSeriesAbbreviation = new String(new byte[] {buffer.get(), buffer.get()});
             final DataSeries dataSeries = DataSeries.byCanonicalName(dataSeriesAbbreviation);
 
             final EncodingID id = EncodingID.values()[buffer.get()];
@@ -173,8 +214,7 @@ public class CompressionHeaderEncodingMap {
             // if TC, TN DataSeries are present, log a warning and ignore on CRAM read
             if (DATASERIES_NOT_READ_BY_HTSJDK.contains(dataSeries)) {
                 LOG.warn("Ignoring obsolete CRAM dataseries: " + dataSeries.getCanonicalName());
-            }
-            else {
+            } else {
 
                 // NOTE: the compression associated with this DataSeries is a property of the BLOCK in which it
                 // resides, not of the encoding, so the externalCompressors map isn't populated when reading a
@@ -191,7 +231,8 @@ public class CompressionHeaderEncodingMap {
      */
     public void putTagBlockCompression(final int tagId, final ExternalCompressor compressor) {
         ValidationUtils.validateArg(
-                Arrays.asList(DataSeries.values()).stream().noneMatch(ds -> ds.getExternalBlockContentId().intValue() == tagId),
+                Arrays.asList(DataSeries.values()).stream()
+                        .noneMatch(ds -> ds.getExternalBlockContentId().intValue() == tagId),
                 String.format("tagID %d overlaps with data series content ID", tagId));
         externalCompressors.put(tagId, compressor);
     }
@@ -209,7 +250,9 @@ public class CompressionHeaderEncodingMap {
      * Get a list of all external IDs for this encoding map
      * @return list of all external IDs for this encoding map
      */
-    public List<Integer> getExternalIDs() { return new ArrayList(externalCompressors.keySet()); }
+    public List<Integer> getExternalIDs() {
+        return new ArrayList(externalCompressors.keySet());
+    }
 
     /**
      * Given a content ID, return a {@link Block} for that ID by obtaining the contents of the stream,
@@ -218,14 +261,29 @@ public class CompressionHeaderEncodingMap {
      * @param outputStream stream to compress
      * @return Block containing the compressed contends of the stream
      */
-    public Block createCompressedBlockForStream(final Integer contentId, final ByteArrayOutputStream outputStream) {
+    public Block createCompressedBlockForStream(
+            final CRAMCodecModelContext contextModel,
+            final Integer contentId,
+            final ByteArrayOutputStream outputStream) {
         final ExternalCompressor compressor = externalCompressors.get(contentId);
         final byte[] rawContent = outputStream.toByteArray();
-        return Block.createExternalBlock(
-                compressor.getMethod(),
-                contentId,
-                compressor.compress(rawContent),
-                rawContent.length);
+        // Compress first, then query the method — TrialCompressor determines its method
+        // during the first call to compress().
+        final byte[] compressedContent = compressor.compress(rawContent, contextModel);
+        return Block.createExternalBlock(compressor.getMethod(), contentId, compressedContent, rawContent.length);
+    }
+
+    /**
+     * Same as {@link #createCompressedBlockForStream} but accepts a {@link htsjdk.samtools.cram.io.CRAMByteWriter}.
+     */
+    public Block createCompressedBlockForWriter(
+            final CRAMCodecModelContext contextModel,
+            final Integer contentId,
+            final htsjdk.samtools.cram.io.CRAMByteWriter writer) {
+        final ExternalCompressor compressor = externalCompressors.get(contentId);
+        final byte[] rawContent = writer.toByteArray();
+        final byte[] compressedContent = compressor.compress(rawContent, contextModel);
+        return Block.createExternalBlock(compressor.getMethod(), contentId, compressedContent, rawContent.length);
     }
 
     /**
@@ -280,21 +338,19 @@ public class CompressionHeaderEncodingMap {
      * @param encodingStrategy encoding strategy parameters to use
      * @return the best {@link ExternalCompressor} to use for this data
      */
-    public ExternalCompressor getBestExternalCompressor(final byte[] data, final CRAMEncodingStrategy encodingStrategy) {
+    public ExternalCompressor getBestExternalCompressor(
+            final byte[] data, final CRAMEncodingStrategy encodingStrategy) {
         final ExternalCompressor gzip = compressorCache.getCompressorForMethod(
-                BlockCompressionMethod.GZIP,
-                encodingStrategy.getGZIPCompressionLevel());
-        final int gzipLen = gzip.compress(data).length;
+                BlockCompressionMethod.GZIP, encodingStrategy.getGZIPCompressionLevel());
+        final int gzipLen = gzip.compress(data, null).length;
 
         final ExternalCompressor rans0 = compressorCache.getCompressorForMethod(
-                BlockCompressionMethod.RANS,
-                RANS4x8Params.ORDER.ZERO.ordinal());
-        final int rans0Len = rans0.compress(data).length;
+                BlockCompressionMethod.RANSNx16, RANSNx16Params.ORDER.ZERO.ordinal());
+        final int rans0Len = rans0.compress(data, null).length;
 
         final ExternalCompressor rans1 = compressorCache.getCompressorForMethod(
-                BlockCompressionMethod.RANS,
-                RANS4x8Params.ORDER.ONE.ordinal());
-        final int rans1Len = rans1.compress(data).length;
+                BlockCompressionMethod.RANSNx16, RANSNx16Params.ORDER.ONE.ordinal());
+        final int rans1Len = rans1.compress(data, null).length;
 
         // find the best of general purpose codecs:
         final int minLen = Math.min(gzipLen, Math.min(rans0Len, rans1Len));
@@ -311,7 +367,7 @@ public class CompressionHeaderEncodingMap {
     // encoding map that contains the handful of data series that htsjdk generally doesn't use
     // when writing, since there is no code to add those data series to the map as part of the
     // CRAM write implementation.
-    //VisibleForTesting
+    // VisibleForTesting
     void putExternalEncoding(final DataSeries dataSeries, final ExternalCompressor compressor) {
         // This spins up a CRAMEncoding temporarily in order to retrieve its EncodingDescriptor.
         // In reality, the encoding descriptor/parameters for each of these external encoding
@@ -346,9 +402,10 @@ public class CompressionHeaderEncodingMap {
      * @param dataSeries data series to add
      * @param encodingDescriptor encoding descriptor to use
      */
-    //VisibleForTesting
+    // VisibleForTesting
     void putCoreEncoding(final DataSeries dataSeries, final EncodingDescriptor encodingDescriptor) {
-        ValidationUtils.validateArg(!encodingDescriptor.getEncodingID().isExternalEncoding(),
+        ValidationUtils.validateArg(
+                !encodingDescriptor.getEncodingID().isExternalEncoding(),
                 "Attempt to use an external encoding as a core encoding");
         if (externalCompressors.containsKey(dataSeries.getExternalBlockContentId())) {
             externalCompressors.remove(dataSeries.getExternalBlockContentId());
@@ -368,11 +425,19 @@ public class CompressionHeaderEncodingMap {
         encodingMap.put(dataSeries, encodingDescriptor);
     }
 
-    // add an external encoding and corresponding compressor
-    public void putExternalEncoding(final DataSeries dataSeries,
-                                    final EncodingDescriptor encodingDescriptor,
-                                    final ExternalCompressor compressor) {
-        ValidationUtils.validateArg(encodingDescriptor.getEncodingID().isExternalEncoding(),
+    /**
+     * Add an external encoding and its corresponding compressor to the encoding map.
+     *
+     * @param dataSeries the data series to encode
+     * @param encodingDescriptor the encoding descriptor (must be an external encoding)
+     * @param compressor the external compressor to use for this data series' block
+     */
+    public void putExternalEncoding(
+            final DataSeries dataSeries,
+            final EncodingDescriptor encodingDescriptor,
+            final ExternalCompressor compressor) {
+        ValidationUtils.validateArg(
+                encodingDescriptor.getEncodingID().isExternalEncoding(),
                 "Attempt to use an external encoding as a core encoding");
         putEncoding(dataSeries, encodingDescriptor);
         // add the external compressor after the call to putEncoding, since putEncoding removes
@@ -380,31 +445,68 @@ public class CompressionHeaderEncodingMap {
         externalCompressors.put(dataSeries.getExternalBlockContentId(), compressor);
     }
 
-    private void putExternalByteArrayStopTabGzipEncoding(final CRAMEncodingStrategy encodingStrategy, final DataSeries dataSeries) {
-        putExternalEncoding(dataSeries,
+    private void putExternalByteArrayStopTabGzipEncoding(
+            final CRAMEncodingStrategy encodingStrategy, final DataSeries dataSeries) {
+        putExternalEncoding(
+                dataSeries,
                 new ByteArrayStopEncoding((byte) '\t', dataSeries.getExternalBlockContentId()).toEncodingDescriptor(),
-                compressorCache.getCompressorForMethod(BlockCompressionMethod.GZIP, encodingStrategy.getGZIPCompressionLevel()));
+                compressorCache.getCompressorForMethod(
+                        BlockCompressionMethod.GZIP, encodingStrategy.getGZIPCompressionLevel()));
+    }
+
+    private void putByteArrayStopNameTokEncoding(
+            final CRAMEncodingStrategy encodingStrategy, final DataSeries dataSeries) {
+        // ByteArrayStopEncoding is paired with name tokenisation since using it with the
+        // NameTokenisationDecode.NAME_SEPARATOR conveniently writes the read name data in the NAME_SEPARATOR
+        // delimited/terminated format that is expected by the downstream tokenisation compressor code
+        putExternalEncoding(
+                dataSeries,
+                new ByteArrayStopEncoding(NameTokenisationDecode.NAME_SEPARATOR, dataSeries.getExternalBlockContentId())
+                        .toEncodingDescriptor(),
+                compressorCache.getCompressorForMethod(BlockCompressionMethod.NAME_TOKENISER, 0));
     }
 
     // add an external encoding appropriate for the dataSeries value type, with a GZIP compressor
     private void putExternalGzipEncoding(final CRAMEncodingStrategy encodingStrategy, final DataSeries dataSeries) {
         putExternalEncoding(
                 dataSeries,
-                compressorCache.getCompressorForMethod(BlockCompressionMethod.GZIP, encodingStrategy.getGZIPCompressionLevel()));
+                compressorCache.getCompressorForMethod(
+                        BlockCompressionMethod.GZIP, encodingStrategy.getGZIPCompressionLevel()));
     }
 
     // add an external encoding appropriate for the dataSeries value type, with a RANS order 1 compressor
     private void putExternalRansOrderOneEncoding(final DataSeries dataSeries) {
         putExternalEncoding(
                 dataSeries,
-                compressorCache.getCompressorForMethod(BlockCompressionMethod.RANS, RANS4x8Params.ORDER.ONE.ordinal()));
+                compressorCache.getCompressorForMethod(
+                        BlockCompressionMethod.RANSNx16, RANSNx16Params.ORDER.ONE.ordinal()));
     }
 
     // add an external encoding appropriate for the dataSeries value type, with a RANS order 0 compressor
     private void putExternalRansOrderZeroEncoding(final DataSeries dataSeries) {
         putExternalEncoding(
                 dataSeries,
-                compressorCache.getCompressorForMethod(BlockCompressionMethod.RANS, RANS4x8Params.ORDER.ZERO.ordinal()));
+                compressorCache.getCompressorForMethod(
+                        BlockCompressionMethod.RANSNx16, RANSNx16Params.ORDER.ZERO.ordinal()));
+    }
+
+    // add an external encoding appropriate for the dataSeries value type, with a FQZComp quality score compressor
+    private void putExternalFQZCompEncoding(final DataSeries dataSeries) {
+        putExternalEncoding(dataSeries, compressorCache.getCompressorForMethod(BlockCompressionMethod.FQZCOMP, 0));
+    }
+
+    // add an external encoding appropriate for the dataSeries value type, with a Range (arithmetic) order 1 compressor
+    private void putExternalRangeOrderOneEncoding(final DataSeries dataSeries) {
+        putExternalEncoding(
+                dataSeries,
+                compressorCache.getCompressorForMethod(
+                        BlockCompressionMethod.ADAPTIVE_ARITHMETIC, RangeParams.ORDER_FLAG_MASK));
+    }
+
+    // add an external encoding appropriate for the dataSeries value type, with a Range (arithmetic) order 0 compressor
+    private void putExternalRangeOrderZeroEncoding(final DataSeries dataSeries) {
+        putExternalEncoding(
+                dataSeries, compressorCache.getCompressorForMethod(BlockCompressionMethod.ADAPTIVE_ARITHMETIC, 0));
     }
 
     @Override
@@ -424,5 +526,4 @@ public class CompressionHeaderEncodingMap {
         result = 31 * result + externalCompressors.hashCode();
         return result;
     }
-
 }

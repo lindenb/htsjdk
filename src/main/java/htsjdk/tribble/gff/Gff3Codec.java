@@ -1,5 +1,12 @@
 package htsjdk.tribble.gff;
 
+import htsjdk.samtools.util.CloserUtil;
+import htsjdk.samtools.util.FileExtensions;
+import htsjdk.samtools.util.IOUtil;
+import htsjdk.samtools.util.Log;
+import htsjdk.tribble.TribbleException;
+import htsjdk.tribble.readers.LineIterator;
+import htsjdk.tribble.util.ParsingUtils;
 import java.io.BufferedReader;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -21,14 +28,6 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
-import htsjdk.samtools.util.CloserUtil;
-import htsjdk.samtools.util.FileExtensions;
-import htsjdk.samtools.util.IOUtil;
-import htsjdk.samtools.util.Log;
-import htsjdk.tribble.TribbleException;
-import htsjdk.tribble.readers.LineIterator;
-import htsjdk.tribble.util.ParsingUtils;
-
 /**
  * Codec for parsing Gff3 files, as defined in
  * https://github.com/The-Sequence-Ontology/Specifications/blob/31f62ad469b31769b43af42e0903448db1826925/gff3.md
@@ -43,7 +42,6 @@ import htsjdk.tribble.util.ParsingUtils;
  * region, using a tribble index. In this case, a particular feature will only be linked to the
  * subgroup of features it is linked to in the input file which overlap the given region.
  */
-
 public class Gff3Codec extends AbstractGxxCodec {
 
     private static final String IS_CIRCULAR_ATTRIBUTE_KEY = "Is_circular";
@@ -54,7 +52,7 @@ public class Gff3Codec extends AbstractGxxCodec {
     private final Map<String, Set<Gff3FeatureImpl>> activeParentIDs = new HashMap<>();
     private final Map<String, SequenceRegion> sequenceRegionMap = new LinkedHashMap<>();
 
-    private final static Log logger = Log.getInstance(Gff3Codec.class);
+    private static final Log logger = Log.getInstance(Gff3Codec.class);
 
     private boolean reachedFasta = false;
 
@@ -73,8 +71,9 @@ public class Gff3Codec extends AbstractGxxCodec {
     public Gff3Codec(final DecodeDepth decodeDepth, final Predicate<String> filterOutAttribute) {
         super(decodeDepth, filterOutAttribute);
         /* check required keys are always kept */
-        for (final String key : new String[] {Gff3Constants.PARENT_ATTRIBUTE_KEY,
-                Gff3Constants.ID_ATTRIBUTE_KEY, Gff3Constants.NAME_ATTRIBUTE_KEY}) {
+        for (final String key : new String[] {
+            Gff3Constants.PARENT_ATTRIBUTE_KEY, Gff3Constants.ID_ATTRIBUTE_KEY, Gff3Constants.NAME_ATTRIBUTE_KEY
+        }) {
             if (filterOutAttribute.test(key)) {
                 throw new IllegalArgumentException("Predicate should always accept " + key);
             }
@@ -82,8 +81,7 @@ public class Gff3Codec extends AbstractGxxCodec {
     }
 
     @Override
-    protected Gff3Feature decode(final LineIterator lineIterator, final DecodeDepth depth)
-            throws IOException {
+    protected Gff3Feature decode(final LineIterator lineIterator, final DecodeDepth depth) throws IOException {
         currentLine++;
         /*
          * Basic strategy: Load features into deque, create maps from a features ID to it, and from
@@ -112,26 +110,23 @@ public class Gff3Codec extends AbstractGxxCodec {
             return featuresToFlush.poll();
         }
 
-        if (line.startsWith(Gff3Constants.COMMENT_START)
-                && !line.startsWith(Gff3Constants.DIRECTIVE_START)) {
-            commentsWithLineNumbers.put(currentLine,
-                    line.substring(Gff3Constants.COMMENT_START.length()));
+        if (line.startsWith(AbstractGxxConstants.COMMENT_START)
+                && !line.startsWith(AbstractGxxConstants.DIRECTIVE_START)) {
+            commentsWithLineNumbers.put(currentLine, line.substring(AbstractGxxConstants.COMMENT_START.length()));
             return featuresToFlush.poll();
         }
 
-        if (line.startsWith(Gff3Constants.DIRECTIVE_START)) {
+        if (line.startsWith(AbstractGxxConstants.DIRECTIVE_START)) {
             parseDirective(line);
             return featuresToFlush.poll();
         }
 
-
-        final Gff3FeatureImpl thisFeature =
-                new Gff3FeatureImpl(parseLine(line, currentLine, super.filterOutAttribute));
+        final Gff3FeatureImpl thisFeature = new Gff3FeatureImpl(parseLine(line, currentLine, super.filterOutAttribute));
         activeFeatures.add(thisFeature);
+
         if (depth == DecodeDepth.DEEP) {
             // link to parents/children/co-features
-            final List<String> parentIDs =
-                    thisFeature.getAttribute(Gff3Constants.PARENT_ATTRIBUTE_KEY);
+            final List<String> parentIDs = thisFeature.getAttribute(Gff3Constants.PARENT_ATTRIBUTE_KEY);
             final String id = thisFeature.getID();
 
             for (final String parentID : parentIDs) {
@@ -145,8 +140,7 @@ public class Gff3Codec extends AbstractGxxCodec {
                 if (activeParentIDs.containsKey(parentID)) {
                     activeParentIDs.get(parentID).add(thisFeature);
                 } else {
-                    activeParentIDs.put(parentID,
-                            new HashSet<>(Collections.singleton(thisFeature)));
+                    activeParentIDs.put(parentID, new HashSet<>(Collections.singleton(thisFeature)));
                 }
             }
 
@@ -157,8 +151,7 @@ public class Gff3Codec extends AbstractGxxCodec {
                     }
                     activeFeaturesWithIDs.get(id).add(thisFeature);
                 } else {
-                    activeFeaturesWithIDs.put(id,
-                            new HashSet<>(Collections.singleton(thisFeature)));
+                    activeFeaturesWithIDs.put(id, new HashSet<>(Collections.singleton(thisFeature)));
                 }
             }
 
@@ -185,26 +178,25 @@ public class Gff3Codec extends AbstractGxxCodec {
 
     /**
      * Parse attributes field for gff3 feature
-     * 
+     *
      * @param attributesString attributes field string from line in gff3 file
      * @return map of keys to values for attributes of this feature
      * @throws UnsupportedEncodingException
      */
-    static private Map<String, List<String>> parseAttributes(final String attributesString)
+    private static Map<String, List<String>> parseAttributes(final String attributesString)
             throws UnsupportedEncodingException {
-        if (attributesString.equals(Gff3Constants.UNDEFINED_FIELD_VALUE)) {
+        if (attributesString.equals(AbstractGxxConstants.UNDEFINED_FIELD_VALUE)) {
             return Collections.emptyMap();
         }
         final Map<String, List<String>> attributes = new LinkedHashMap<>();
-        final List<String> splitLine =
-                ParsingUtils.split(attributesString, Gff3Constants.ATTRIBUTE_DELIMITER);
+        final List<String> splitLine = ParsingUtils.split(attributesString, AbstractGxxConstants.ATTRIBUTE_DELIMITER);
         for (String attribute : splitLine) {
-            final List<String> key_value =
-                    ParsingUtils.split(attribute, Gff3Constants.KEY_VALUE_SEPARATOR);
+            final List<String> key_value = ParsingUtils.split(attribute, Gff3Constants.KEY_VALUE_SEPARATOR);
             if (key_value.size() != 2) {
                 throw new TribbleException("Attribute string " + attributesString + " is invalid");
             }
-            attributes.put(URLDecoder.decode(key_value.get(0).trim(), "UTF-8"),
+            attributes.put(
+                    URLDecoder.decode(key_value.get(0).trim(), "UTF-8"),
                     decodeAttributeValue(key_value.get(1).trim()));
         }
         return attributes;
@@ -212,19 +204,18 @@ public class Gff3Codec extends AbstractGxxCodec {
 
     /**
      * Get list of sequence regions parsed by the codec.
-     * 
+     *
      * @return list of sequence regions
      */
     public List<SequenceRegion> getSequenceRegions() {
         return Collections.unmodifiableList(new ArrayList<>(sequenceRegionMap.values()));
     }
 
-
     /**
      * If sequence region of feature's contig has been specified with sequence region directive,
      * validates that feature's coordinates are within the specified sequence region.
      * TribbleException is thrown if invalid.
-     * 
+     *
      * @param feature
      */
     private void validateFeature(final Gff3Feature feature) {
@@ -232,8 +223,8 @@ public class Gff3Codec extends AbstractGxxCodec {
             final SequenceRegion region = sequenceRegionMap.get(feature.getContig());
             if (feature.getStart() == region.getStart() && feature.getEnd() == region.getEnd()) {
                 // landmark feature
-                final boolean isCircular = Boolean.parseBoolean(
-                        extractSingleAttribute(feature.getAttribute(IS_CIRCULAR_ATTRIBUTE_KEY)));
+                final boolean isCircular =
+                        Boolean.parseBoolean(extractSingleAttribute(feature.getAttribute(IS_CIRCULAR_ATTRIBUTE_KEY)));
                 region.setCircular(isCircular);
             }
             if (region.isCircular() ? !region.overlaps(feature) : !region.contains(feature)) {
@@ -245,7 +236,6 @@ public class Gff3Codec extends AbstractGxxCodec {
         }
     }
 
-
     @Override
     public boolean canDecode(final String inputFilePath) {
         try {
@@ -256,9 +246,9 @@ public class Gff3Codec extends AbstractGxxCodec {
             }
 
             // Crack open the file and look at the top of it:
-            final InputStream inputStream =
-                    IOUtil.hasGzipFileExtension(p) ? new GZIPInputStream(Files.newInputStream(p))
-                            : Files.newInputStream(p);
+            final InputStream inputStream = IOUtil.hasGzipFileExtension(p)
+                    ? new GZIPInputStream(Files.newInputStream(p))
+                    : Files.newInputStream(p);
 
             try (BufferedReader br = new BufferedReader(new InputStreamReader(inputStream))) {
 
@@ -268,7 +258,7 @@ public class Gff3Codec extends AbstractGxxCodec {
                 if (Gff3Directive.toDirective(line) != Gff3Directive.VERSION3_DIRECTIVE) {
                     return false;
                 }
-                while (line.startsWith(Gff3Constants.COMMENT_START)) {
+                while (line.startsWith(AbstractGxxConstants.COMMENT_START)) {
                     line = br.readLine();
                     if (line == null) {
                         return false;
@@ -287,8 +277,7 @@ public class Gff3Codec extends AbstractGxxCodec {
 
     static List<String> decodeAttributeValue(final String attributeValue) {
         // split on VALUE_DELIMITER, then decode
-        final List<String> splitValues =
-                ParsingUtils.split(attributeValue, Gff3Constants.VALUE_DELIMITER);
+        final List<String> splitValues = ParsingUtils.split(attributeValue, Gff3Constants.VALUE_DELIMITER);
 
         final List<String> decodedValues = new ArrayList<>();
         for (final String encodedValue : splitValues) {
@@ -313,10 +302,9 @@ public class Gff3Codec extends AbstractGxxCodec {
         return values.get(0);
     }
 
-
     /**
      * Parse a directive line from a gff3 file
-     * 
+     *
      * @param directiveLine
      * @throws IOException
      */
@@ -332,7 +320,7 @@ public class Gff3Codec extends AbstractGxxCodec {
 
     /**
      * Process a gff3 directive
-     * 
+     *
      * @param directive the gff3 directive, indicated by a specific directive line
      * @param decodedResult the decoding of the directive line by the given directive
      */
@@ -344,8 +332,8 @@ public class Gff3Codec extends AbstractGxxCodec {
             case SEQUENCE_REGION_DIRECTIVE:
                 final SequenceRegion newRegion = (SequenceRegion) decodedResult;
                 if (sequenceRegionMap.containsKey(newRegion.getContig())) {
-                    throw new TribbleException("directive for sequence-region "
-                            + newRegion.getContig() + " included more than once.");
+                    throw new TribbleException(
+                            "directive for sequence-region " + newRegion.getContig() + " included more than once.");
                 }
                 sequenceRegionMap.put(newRegion.getContig(), newRegion);
                 break;
@@ -359,9 +347,9 @@ public class Gff3Codec extends AbstractGxxCodec {
                 break;
 
             default:
-                throw new IllegalArgumentException("Directive " + directive
-                        + " has been added to Gff3Directive, but is not being handled by Gff3Codec::processDirective.  This is a BUG.");
-
+                throw new IllegalArgumentException(
+                        "Directive " + directive
+                                + " has been added to Gff3Directive, but is not being handled by Gff3Codec::processDirective.  This is a BUG.");
         }
     }
 
@@ -374,7 +362,6 @@ public class Gff3Codec extends AbstractGxxCodec {
         activeFeatures.clear();
         activeParentIDs.clear();
     }
-
 
     @Override
     public boolean isDone(final LineIterator lineIterator) {
@@ -396,7 +383,6 @@ public class Gff3Codec extends AbstractGxxCodec {
      * specifying directive type, decode method should be overriden
      */
     public enum Gff3Directive {
-
         VERSION3_DIRECTIVE("##gff-version\\s+3(?:\\.\\d*)*$") {
             @Override
             protected Object decode(final String line) throws IOException {
@@ -410,14 +396,13 @@ public class Gff3Codec extends AbstractGxxCodec {
                     throw new TribbleException("Cannot encode null in VERSION3_DIRECTIVE");
                 }
                 if (!(object instanceof String)) {
-                    throw new TribbleException("Cannot encode object of type " + object.getClass()
-                            + " in VERSION3_DIRECTIVE");
+                    throw new TribbleException(
+                            "Cannot encode object of type " + object.getClass() + " in VERSION3_DIRECTIVE");
                 }
 
                 final String versionLine = "##gff-version " + (String) object;
                 if (!regexPattern.matcher(versionLine).matches()) {
-                    throw new TribbleException(
-                            "Version " + (String) object + " is not a valid version");
+                    throw new TribbleException("Version " + (String) object + " is not a valid version");
                 }
 
                 return versionLine;
@@ -425,9 +410,9 @@ public class Gff3Codec extends AbstractGxxCodec {
         },
 
         SEQUENCE_REGION_DIRECTIVE("##sequence-region\\s+.+ \\d+ \\d+$") {
-            final private int CONTIG_INDEX = 1;
-            final private int START_INDEX = 2;
-            final private int END_INDEX = 3;
+            private final int CONTIG_INDEX = 1;
+            private final int START_INDEX = 2;
+            private final int END_INDEX = 3;
 
             @Override
             protected Object decode(final String line) throws IOException {
@@ -444,13 +429,13 @@ public class Gff3Codec extends AbstractGxxCodec {
                     throw new TribbleException("Cannot encode null in SEQUENCE_REGION_DIRECTIVE");
                 }
                 if (!(object instanceof SequenceRegion)) {
-                    throw new TribbleException("Cannot encode object of type " + object.getClass()
-                            + " in SEQUENCE_REGION_DIRECTIVE");
+                    throw new TribbleException(
+                            "Cannot encode object of type " + object.getClass() + " in SEQUENCE_REGION_DIRECTIVE");
                 }
 
                 final SequenceRegion sequenceRegion = (SequenceRegion) object;
-                return "##sequence-region " + Gff3Writer.encodeString(sequenceRegion.getContig())
-                        + " " + sequenceRegion.getStart() + " " + sequenceRegion.getEnd();
+                return "##sequence-region " + AbstractGxxWriter.encodeString(sequenceRegion.getContig()) + " "
+                        + sequenceRegion.getStart() + " " + sequenceRegion.getEnd();
             }
         },
 

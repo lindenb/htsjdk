@@ -54,27 +54,26 @@ public class CloserUtil {
      *
      * @param objs   A list of potentially closeable objects
      *
-     * NOTE: This method must take a List<? extends Object>, not List<Object>, otherwise the overload above will be selected
-     * if the argument is not exactly List<Object>.
+     * NOTE: This method must take a {@code List<? extends Object>}, not {@code List<Object>}, otherwise the overload above will be selected
+     * if the argument is not exactly {@code List<Object>}.
      */
     public static void close(List<? extends Object> objs) {
         for (Object o : objs) {
             if (o instanceof Closeable) {
                 try {
-                    ((Closeable)o).close();
-                }
-                catch (IOException ioe) {
-                    // Do nothing 
+                    ((Closeable) o).close();
+                } catch (IOException ioe) {
+                    // Do nothing
                 }
             } else if (o instanceof CloseableIterator) {
-                ((CloseableIterator)o).close();
-            }
-            else {
+                ((CloseableIterator) o).close();
+            } else {
                 try {
                     java.lang.reflect.Method m = o.getClass().getMethod("close");
                     m.invoke(o);
+                } catch (Exception e) {
+                    /** Ignore */
                 }
-                catch (Exception e) { /** Ignore */ }
             }
         }
     }

@@ -9,5 +9,5 @@ public class AbstractGxxConstants {
     public static final String COMMENT_START = "#";
     public static final String DIRECTIVE_START = "##";
     public static final String UNDEFINED_FIELD_VALUE = ".";
-    public final static char END_OF_LINE_CHARACTER = '\n';
+    public static final char END_OF_LINE_CHARACTER = '\n';
 }
