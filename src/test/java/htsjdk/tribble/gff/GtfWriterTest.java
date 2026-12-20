@@ -51,13 +51,14 @@ import htsjdk.tribble.readers.LineIterator;
  */
 
 public class GtfWriterTest extends HtsjdkTest {
-    private final static String DATA_DIR = TestUtils.DATA_DIR + "/gff/";
-    private final Path gencode47_gzipped = Paths.get(DATA_DIR + "gencode.v47.annotation.gtf.gz");
-    private final Path gencode47_PCSK9 = Paths.get(DATA_DIR + "gencode.v47.PCSK9.gtf");
+    private final static String DATA_DIR  = TestUtils.DATA_DIR + "/gff/";
+    private final Path gencode47_gzipped  = Paths.get(DATA_DIR + "gencode.v47.annotation.gtf.gz");
+    private final Path gencode47_PCSK9    = Paths.get(DATA_DIR + "gencode.v47.PCSK9.gtf");
+    private final Path ucsc_genpred_PCSK9 = Paths.get(DATA_DIR + "hg38.refGene.PCSK9.gtf");//ucsc syntax
 
     @DataProvider(name = "gtfSource")
     public Object[][] gtfSource() {
-        return new Object[][] {{gencode47_gzipped}, {gencode47_PCSK9}};
+        return new Object[][] {{gencode47_gzipped}, {gencode47_PCSK9}, {ucsc_genpred_PCSK9}};
     }
 
     @Test(dataProvider = "gtfSource")
@@ -83,12 +84,12 @@ public class GtfWriterTest extends HtsjdkTest {
 
             Assert.assertTrue(isGZipped(tempFileGzip));
             final List<String> comments2 = new ArrayList<>();
-            final Set<Gff3Feature> features2 = readFromFile(tempFile, comments2);
+            final Set<Gff3Feature> features2 = readFromFile(tempFileGzip, comments2);
             Assert.assertEquals(features1.size(), features2.size());
 
 
             final List<String> comments3 = new ArrayList<>();
-            final Set<Gff3Feature> features3 = readFromFile(path, comments3);
+            final Set<Gff3Feature> features3 = readFromFile(tempFile, comments3);
             Assert.assertEquals(features1.size(), features3.size());
 
             Assert.assertEquals(features1, features2);

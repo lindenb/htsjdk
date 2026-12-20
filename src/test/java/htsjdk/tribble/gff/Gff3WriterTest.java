@@ -15,6 +15,7 @@ import org.testng.annotations.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -92,7 +93,7 @@ public class Gff3WriterTest extends HtsjdkTest {
     private void writeToFile(final Path path, final List<String> comments, final Set<SequenceRegion> regions, final Set<Gff3Feature> features) {
     	int n=0;
     	System.err.println("## N="+features.size());
-    	try(Gff3Writer w=new Gff3Writer(System.err)) {
+    	try(Gff3Writer w=new Gff3Writer(OutputStream.nullOutputStream())) {
     	for (final Gff3Feature feature : features) {
                 w.addFeature(feature);
                 System.err.println("## N="+(++n)+"/"+features.size()+" "+feature.getChildren().size());

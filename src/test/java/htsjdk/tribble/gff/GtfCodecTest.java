@@ -50,12 +50,13 @@ import htsjdk.tribble.readers.LineIterator;
 public class GtfCodecTest extends HtsjdkTest {
 
     final static String DATA_DIR = TestUtils.DATA_DIR + "/gff/";
-    private final Path gencode47_gzipped = Paths.get(DATA_DIR + "gencode.v47.annotation.gtf.gz");
-    private final Path gencode47_PCSK9 = Paths.get(DATA_DIR + "gencode.v47.PCSK9.gtf");
+    private final Path gencode47_gzipped  = Paths.get(DATA_DIR + "gencode.v47.annotation.gtf.gz");
+    private final Path gencode47_PCSK9    = Paths.get(DATA_DIR + "gencode.v47.PCSK9.gtf");
+    private final Path ucsc_genpred_PCSK9 = Paths.get(DATA_DIR + "hg38.refGene.PCSK9.gtf");//ucsc syntax
 
     @DataProvider(name = "basicDecodeDataProvider")
     Object[][] basicDecodeDataProvider() {
-        return new Object[][] {{gencode47_gzipped, 842}, {gencode47_PCSK9, 248}};
+        return new Object[][] {{gencode47_gzipped, 842}, {gencode47_PCSK9, 248}, {ucsc_genpred_PCSK9,40}};
     }
 
     private void basicDecodeTest(final Path inputGtf, GtfCodec.DecodeDepth decodeDepth,

@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
+import htsjdk.samtools.SAMException;
 import htsjdk.samtools.util.CloserUtil;
 import htsjdk.samtools.util.FileExtensions;
 import htsjdk.samtools.util.IOUtil;
@@ -320,12 +321,11 @@ public class GtfCodec extends AbstractGxxCodec {
         } catch (final FileNotFoundException ex) {
             logger.error(inputFilePath + " not found.");
             return false;
-        } catch (final IOException ex) {
+        } catch (final IOException|SAMException ex) {
             return false;
         }
 
     }
-
 
     /**
      * move active top level features to featuresToFlush. clear active features.
@@ -336,11 +336,10 @@ public class GtfCodec extends AbstractGxxCodec {
             final String gene_id = FEAT.getUniqueAttribute(GtfConstants.GENE_ID)
                     .orElseThrow(() -> new TribbleException(
                             "attribute " + GtfConstants.GENE_ID + " missing in " + FEAT));
-            if (!this.id2gene.containsKey(gene_id)) {
-                throw new TribbleException("undefined gene " + gene_id + "  in " + FEAT);
+            if (this.id2gene.containsKey(gene_id)) {
+                final Gff3FeatureImpl geneFeat = this.id2gene.get(gene_id);
+                FEAT.addParent(geneFeat);
             }
-            final Gff3FeatureImpl geneFeat = this.id2gene.get(gene_id);
-            FEAT.addParent(geneFeat);
         });
 
         this.id2TranscriptComponents.values().stream().flatMap(L -> L.stream()).forEach(FEAT -> {

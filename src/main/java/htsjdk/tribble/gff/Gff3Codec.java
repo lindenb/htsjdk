@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
+import htsjdk.samtools.SAMException;
 import htsjdk.samtools.util.CloserUtil;
 import htsjdk.samtools.util.FileExtensions;
 import htsjdk.samtools.util.IOUtil;
@@ -275,7 +276,7 @@ public class Gff3Codec extends AbstractGxxCodec {
         } catch (final FileNotFoundException ex) {
             logger.error(inputFilePath + " not found.");
             return false;
-        } catch (final IOException ex) {
+        } catch (final IOException|SAMException ex) {
             return false;
         }
     }

@@ -33,13 +33,15 @@ public class GtfWriter extends AbstractGxxWriter {
         boolean first = true;
         for (final String key : attributes.keySet()) {
             for (String value : attributes.get(key)) {
-                if (!first)
-                    out.write(GtfConstants.ATTRIBUTE_DELIMITER);
+                if (!first) {
+                    out.write(' ');//The UCSC GTF format reference requires each attribute to end with a semicolon and exactly one space before the next attribute
+                }
                 out.write(escapeString(key).getBytes());
                 out.write(GtfConstants.VALUE_DELIMITER);
                 out.write('\"');
                 out.write(escapeString(value).getBytes());
                 out.write('\"');
+                out.write(GtfConstants.ATTRIBUTE_DELIMITER);
                 first = false;
             }
         }
