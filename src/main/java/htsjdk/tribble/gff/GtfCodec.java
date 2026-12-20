@@ -248,6 +248,7 @@ public class GtfCodec extends AbstractGxxCodec {
                                     break;
                                 default:
                                     logger.warn("unparsed escape symbol in " + attributesString);
+                                    valueBuilder.append('\\').append(c);
                                     break;
                             }
                             i++;
