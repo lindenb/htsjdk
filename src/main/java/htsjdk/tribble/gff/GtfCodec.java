@@ -309,7 +309,7 @@ public class GtfCodec extends AbstractGxxCodec {
     public boolean canDecode(final String inputFilePath) {
         try {
             // Simple file and name checks to start with:
-            Path p = IOUtil.getPath(inputFilePath);
+            final Path p = IOUtil.getPath(inputFilePath);
             if (!FileExtensions.GTF.stream().anyMatch(fe -> p.toString().endsWith(fe))) {
                 return false;
             }
