@@ -1,3 +1,24 @@
+/*
+ * The MIT License
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
 package htsjdk.tribble.gff;
 
 import java.io.IOException;
@@ -16,11 +37,16 @@ import org.testng.annotations.Test;
 import htsjdk.HtsjdkTest;
 import htsjdk.samtools.util.CloseableIterator;
 import htsjdk.tribble.AbstractFeatureReader;
+import htsjdk.tribble.CloseableTribbleIterator;
 import htsjdk.tribble.TestUtils;
 import htsjdk.tribble.annotation.Strand;
 import htsjdk.tribble.readers.LineIterator;
 
-
+/**
+ * Test for GTF codec
+ * Author Pierre Lindenbaum (+ copilot.glicid.fr for some parts)
+ * inspired from Gff3CodecTest.java
+ */
 public class GtfCodecTest extends HtsjdkTest {
 
     final static String DATA_DIR = TestUtils.DATA_DIR + "/gff/";
@@ -39,10 +65,7 @@ public class GtfCodecTest extends HtsjdkTest {
 
         try (final AbstractFeatureReader<Gff3Feature, LineIterator> reader = AbstractFeatureReader
                 .getFeatureReader(inputGtf.toAbsolutePath().toString(), null, codec, false)) {
-            int countTotalFeatures = 0;
-            for (final Gff3Feature feature : reader.iterator()) {
-                countTotalFeatures++;
-            }
+            final int countTotalFeatures = (int)reader.iterator().stream().count();
             Assert.assertEquals(countTotalFeatures, expectedCount);
         }
     }
@@ -62,25 +85,27 @@ public class GtfCodecTest extends HtsjdkTest {
     }
 
     @Test(dataProvider = "basicDecodeDataProvider")
-    public void codecFilterOutFieldsTest(final Path inputGtf, int expectedTotalFeatures)
-            throws IOException {
-        final Set<String> skip_attributes = new HashSet<>(Arrays.asList("tag", "havana_gene"));
-        final GtfCodec codec =
-                new GtfCodec(GtfCodec.DecodeDepth.SHALLOW, S -> skip_attributes.contains(S));
-        Assert.assertTrue(codec.canDecode(inputGtf.toAbsolutePath().toString()));
-        AbstractFeatureReader<Gff3Feature, LineIterator> reader = AbstractFeatureReader
-                .getFeatureReader(inputGtf.toAbsolutePath().toString(), null, codec, false);
-        int countTotalFeatures = 0;
-        for (final Gff3Feature feature : reader.iterator()) {
-            for (final String key : skip_attributes) {
-                Assert.assertTrue(feature.getAttribute(key).isEmpty());
-                Assert.assertFalse(feature.hasAttribute(key));
-                Assert.assertFalse(feature.getUniqueAttribute(key).isPresent());
-            }
-            countTotalFeatures++;
-        }
-        Assert.assertEquals(countTotalFeatures, expectedTotalFeatures);
-    }
+    public void codecFilterOutFieldsTest(final Path inputGtf, final int expectedTotalFeatures)
+			throws IOException {
+		final Set<String> skip_attributes = new HashSet<>(Arrays.asList("tag", "havana_gene"));
+		final GtfCodec codec = new GtfCodec(GtfCodec.DecodeDepth.SHALLOW, S -> skip_attributes.contains(S));
+		Assert.assertTrue(codec.canDecode(inputGtf.toAbsolutePath().toString()));
+		AbstractFeatureReader<Gff3Feature, LineIterator> reader = AbstractFeatureReader
+				.getFeatureReader(inputGtf.toAbsolutePath().toString(), null, codec, false);
+		int countTotalFeatures = 0;
+		try (CloseableTribbleIterator<Gff3Feature> iter = reader.iterator()) {
+			while (iter.hasNext()) {
+				final Gff3Feature feature = iter.next();
+				for (final String key : skip_attributes) {
+					Assert.assertTrue(feature.getAttribute(key).isEmpty());
+					Assert.assertFalse(feature.hasAttribute(key));
+					Assert.assertFalse(feature.getUniqueAttribute(key).isPresent());
+				}
+				countTotalFeatures++;
+			}
+		}
+		Assert.assertEquals(countTotalFeatures, expectedTotalFeatures);
+	}
 
     @Test
     public void FeatureContentTest() throws IOException {

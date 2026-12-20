@@ -3,11 +3,8 @@ package htsjdk.tribble.gff;
 import java.io.BufferedReader;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -19,7 +16,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
-import java.util.zip.GZIPInputStream;
 
 import htsjdk.samtools.util.CloserUtil;
 import htsjdk.samtools.util.FileExtensions;
@@ -256,26 +252,25 @@ public class Gff3Codec extends AbstractGxxCodec {
             }
 
             // Crack open the file and look at the top of it:
-            final InputStream inputStream =
-                    IOUtil.hasGzipFileExtension(p) ? new GZIPInputStream(Files.newInputStream(p))
-                            : Files.newInputStream(p);
-
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(inputStream))) {
-
-                String line = br.readLine();
-
-                // First line must be GFF version directive
-                if (Gff3Directive.toDirective(line) != Gff3Directive.VERSION3_DIRECTIVE) {
+            try(final BufferedReader br =IOUtil.openFileForBufferedReading(p))  {
+            	String line = br.readLine();
+            	if (line==null) {
+                	return false;
+                }
+            	// First line must be GFF version directive
+            	if (Gff3Directive.toDirective(line) != Gff3Directive.VERSION3_DIRECTIVE) {
                     return false;
                 }
-                while (line.startsWith(Gff3Constants.COMMENT_START)) {
-                    line = br.readLine();
-                    if (line == null) {
-                        return false;
+            	for(;;) {
+            		line = br.readLine();
+                	if (line==null) {
+                    	return false;
                     }
-                }
-
-                return canDecodeFirstLine(line);
+            		if (line.startsWith(Gff3Constants.COMMENT_START)) {
+	                   continue;
+	                }
+	                return canDecodeFirstLine(line);
+        		}
             }
         } catch (final FileNotFoundException ex) {
             logger.error(inputFilePath + " not found.");

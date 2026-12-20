@@ -1,15 +1,36 @@
+/*
+ * The MIT License
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
 package htsjdk.tribble.gff;
 
-import java.io.File;
+import java.io.BufferedInputStream;
 import java.io.IOException;
-import java.io.RandomAccessFile;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.zip.GZIPInputStream;
 
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
@@ -17,33 +38,41 @@ import org.testng.annotations.Test;
 
 import htsjdk.HtsjdkTest;
 import htsjdk.samtools.util.IOUtil;
+import htsjdk.samtools.util.RuntimeIOException;
 import htsjdk.tribble.AbstractFeatureReader;
 import htsjdk.tribble.TestUtils;
 import htsjdk.tribble.TribbleException;
 import htsjdk.tribble.readers.LineIterator;
 
+/**
+ * Test for GTF Writer
+ * Author Pierre Lindenbaum (+ copilot.glicid.fr for some parts)
+ * inspired from Gff3WriterTest.java
+ */
+
 public class GtfWriterTest extends HtsjdkTest {
     private final static String DATA_DIR = TestUtils.DATA_DIR + "/gff/";
     private final Path gencode47_gzipped = Paths.get(DATA_DIR + "gencode.v47.annotation.gtf.gz");
     private final Path gencode47_PCSK9 = Paths.get(DATA_DIR + "gencode.v47.PCSK9.gtf");
-    private final static Path[] tmpDir = new Path[] {IOUtil.getDefaultTmpDirPath()};
 
-    @DataProvider(name = "roundTripDataProvider")
-    public Object[][] roundTripDataProvider() {
+    @DataProvider(name = "gtfSource")
+    public Object[][] gtfSource() {
         return new Object[][] {{gencode47_gzipped}, {gencode47_PCSK9}};
     }
 
-    @Test(dataProvider = "roundTripDataProvider")
+    @Test(dataProvider = "gtfSource")
     public void testRoundTrip(final Path path) {
 
         final List<String> comments1 = new ArrayList<>();
-        final LinkedHashSet<Gff3Feature> features1 = readFromFile(path, comments1);
+        final Set<Gff3Feature> features1 = readFromFile(path, comments1);
 
         // write out to temp files (one gzipped, on not)
         try {
             int n;
-            final Path tempFile = IOUtil.newTempPath("gtfWriter",".gtf", tmpDir);
-            final Path tempFileGzip = IOUtil.newTempPath("gtfWriter",".gtf.gz", tmpDir);
+            final Path tmpDir =  IOUtil.getDefaultTmpDirPath();
+            Files.createDirectories(tmpDir);
+            final Path tempFile = IOUtil.newTempPath("gtfWriter",".gtf", new Path[] {tmpDir});
+            final Path tempFileGzip = IOUtil.newTempPath("gtfWriter",".gtf.gz", new Path[] {tmpDir});
 
             n = writeToFile(tempFile, comments1, features1);
             Assert.assertEquals(n, features1.size());
@@ -52,14 +81,14 @@ public class GtfWriterTest extends HtsjdkTest {
 
             // read temp files back in
 
-            Assert.assertTrue(isGZipped(tempFileGzip.toFile()));
+            Assert.assertTrue(isGZipped(tempFileGzip));
             final List<String> comments2 = new ArrayList<>();
-            final LinkedHashSet<Gff3Feature> features2 = readFromFile(tempFile, comments2);
+            final Set<Gff3Feature> features2 = readFromFile(tempFile, comments2);
             Assert.assertEquals(features1.size(), features2.size());
 
 
             final List<String> comments3 = new ArrayList<>();
-            final LinkedHashSet<Gff3Feature> features3 = readFromFile(path, comments3);
+            final Set<Gff3Feature> features3 = readFromFile(path, comments3);
             Assert.assertEquals(features1.size(), features3.size());
 
             Assert.assertEquals(features1, features2);
@@ -91,9 +120,9 @@ public class GtfWriterTest extends HtsjdkTest {
         }
     }
 
-    private LinkedHashSet<Gff3Feature> readFromFile(final Path path, List<String> commentsStore) {
+    private Set<Gff3Feature> readFromFile(final Path path, List<String> commentsStore) {
         final GtfCodec codec = new GtfCodec();
-        final LinkedHashSet<Gff3Feature> features = new LinkedHashSet<>();
+        final Set<Gff3Feature> features = new LinkedHashSet<>();
         try (final AbstractFeatureReader<Gff3Feature, LineIterator> reader = AbstractFeatureReader
                 .getFeatureReader(path.toAbsolutePath().toString(), null, codec, false)) {
             for (final Gff3Feature feature : reader.iterator()) {
@@ -123,15 +152,12 @@ public class GtfWriterTest extends HtsjdkTest {
         Assert.assertEquals(encoded, expectedEncoded);
     }
 
-    private static boolean isGZipped(final File f) {
-        int magic = 0;
-        try {
-            RandomAccessFile raf = new RandomAccessFile(f, "r");
-            magic = raf.read() & 0xff | ((raf.read() << 8) & 0xff00);
-            raf.close();
-        } catch (Throwable e) {
-            e.printStackTrace(System.err);
-        }
-        return magic == GZIPInputStream.GZIP_MAGIC;
+    private static boolean isGZipped(final Path f) {
+       try(InputStream in=new BufferedInputStream(Files.newInputStream(f),100)) {
+    	   return IOUtil.isGZIPInputStream(in);
+       }
+      catch(IOException err) {
+    	  throw new RuntimeIOException(err);
+      }
     }
 }
