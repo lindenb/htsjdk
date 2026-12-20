@@ -203,7 +203,7 @@ public class GtfCodec extends AbstractGxxCodec {
                 i++;
             }
 
-            final String key = URLDecoder.decode(keyBuilder.toString().trim(), "UTF-8");
+            final String key = unescapeUTF8(keyBuilder.toString().trim());
 
             /* read VALUE */
             final StringBuilder valueBuilder = new StringBuilder();
@@ -278,7 +278,7 @@ public class GtfCodec extends AbstractGxxCodec {
                 values = new ArrayList<>();
                 attributes.put(key, values);
             }
-            values.add(URLDecoder.decode(valueBuilder.toString(), "UTF-8"));
+            values.add(unescapeUTF8(valueBuilder.toString()));
 
             // skip whitespaces
             while (i < len && Character.isWhitespace(attributesString.charAt(i))) {
@@ -297,6 +297,14 @@ public class GtfCodec extends AbstractGxxCodec {
         return attributes;
     }
 
+    private static String unescapeUTF8(final String s) {
+    	try {
+    		return URLDecoder.decode(s, "UTF-8");
+    	} catch(UnsupportedEncodingException err) {
+    		return s;//ignore errors, just return the original string
+    	}
+    }
+    
     @Override
     public boolean canDecode(final String inputFilePath) {
         try {
